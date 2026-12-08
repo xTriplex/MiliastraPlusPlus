@@ -848,8 +848,8 @@ namespace MiliastraPlusPlus
 
     struct LoopResult final
     {
-        // Conditional loops retain their condition-false exit. Unconditional loops
-        // expose an exit only after a reachable Break.
+        // Conditional and finite loops retain their natural exit. Unconditional
+        // loops expose an exit only after a reachable Break.
         std::optional<ExecutionHandle> ExitOutput;
     };
 
@@ -1216,6 +1216,23 @@ namespace MiliastraPlusPlus
             return ContinueBranchOutcome(Parent.m_Entry, Parent.m_Region, Parent.m_Serial, Parent.m_Context, std::move(OneLiveArm), SequenceDescriptorIdentifier);
         }
 
+        /// Connects live branch outcomes to the execution input of their first real continuation node.
+        [[nodiscard]] std::expected<ExecutionNodeResult, DiagnosticCollection> ContinueAt(
+            EntryScope& Parent,
+            BranchOutcome&& Outcome,
+            NodeDescriptorId SequenceDescriptorIdentifier)
+        {
+            return ContinueAtBranchOutcome(Parent.m_Entry, Parent.m_Region, Parent.m_Serial, Parent.m_Context, std::move(Outcome), SequenceDescriptorIdentifier);
+        }
+
+        [[nodiscard]] std::expected<ExecutionNodeResult, DiagnosticCollection> ContinueAt(
+            BranchArmScope& Parent,
+            BranchOutcome&& Outcome,
+            NodeDescriptorId SequenceDescriptorIdentifier)
+        {
+            return ContinueAtBranchOutcome(Parent.m_Entry, Parent.m_Region, Parent.m_Serial, Parent.m_Context, std::move(Outcome), SequenceDescriptorIdentifier);
+        }
+
         [[nodiscard]] std::expected<JoinResult, DiagnosticCollection> Join(LoopScope& Parent, BranchOutcome&& TwoLiveArms, NodeDescriptorId JoinDescriptorIdentifier)
         {
             return JoinBranchOutcome(Parent.m_Entry, Parent.m_BodyRegion, Parent.m_Serial, Parent.m_Context, std::move(TwoLiveArms), JoinDescriptorIdentifier);
@@ -1227,6 +1244,14 @@ namespace MiliastraPlusPlus
             NodeDescriptorId SequenceDescriptorIdentifier)
         {
             return ContinueBranchOutcome(Parent.m_Entry, Parent.m_BodyRegion, Parent.m_Serial, Parent.m_Context, std::move(OneLiveArm), SequenceDescriptorIdentifier);
+        }
+
+        [[nodiscard]] std::expected<ExecutionNodeResult, DiagnosticCollection> ContinueAt(
+            LoopScope& Parent,
+            BranchOutcome&& Outcome,
+            NodeDescriptorId SequenceDescriptorIdentifier)
+        {
+            return ContinueAtBranchOutcome(Parent.m_Entry, Parent.m_BodyRegion, Parent.m_Serial, Parent.m_Context, std::move(Outcome), SequenceDescriptorIdentifier);
         }
 
         /// Starts a loop whose body is built in a child LoopBody region.
@@ -1369,7 +1394,7 @@ namespace MiliastraPlusPlus
             }
 
             const bool HasReachableBreak = HasReachableLoopBreak(Scope.m_Node, *Schema, Scope.m_BodyRegion);
-            const bool HasExit = Schema->ExitPolicy == LoopExitPolicy::Conditional || HasReachableBreak;
+            const bool HasExit = Schema->ExitPolicy != LoopExitPolicy::Unconditional || HasReachableBreak;
             std::optional<ExecutionHandle> ExitOutput;
             if (HasExit)
             {
@@ -3286,6 +3311,110 @@ namespace MiliastraPlusPlus
             NodeHandle Node(NodeIdentifier, SequenceDescriptorIdentifier, m_Context);
             ExecutionHandle Output(NodeIdentifier, Schema->ExecutionOutput, Entry,
                 ParentRegion, m_Context);
+            return ExecutionNodeResult{std::move(Node), std::move(Output)};
+        }
+
+        [[nodiscard]] std::expected<ExecutionNodeResult, DiagnosticCollection> ContinueAtBranchOutcome(
+            ExecutionEntryId Entry,
+            ExecutionRegionId ParentRegion,
+            std::uint64_t ParentSerial,
+            std::weak_ptr<const NodeHandle::Context> ParentContext,
+            BranchOutcome&& Outcome,
+            NodeDescriptorId SequenceDescriptorIdentifier)
+        {
+            if (!Outcome.IsValid())
+            {
+                return std::unexpected(DiagnosticCollection{
+                    MakeBranchOutcomeDiagnostic("ContinueAt requires a valid unconsumed BranchOutcome.")
+                });
+            }
+            const OpenBranchOutcome* OpenOutcome = FindOpenBranchOutcome(Outcome.m_Serial);
+            if (OpenOutcome == nullptr)
+            {
+                return std::unexpected(DiagnosticCollection{
+                    MakeBranchOutcomeDiagnostic("The BranchOutcome is stale or has already been consumed.")
+                });
+            }
+            DiagnosticCollection ScopeDiagnostics = ValidateParentScope(
+                CurrentParentScopeKind(), ParentSerial, std::move(ParentContext), Entry, ParentRegion, Outcome.m_Serial);
+            if (!ScopeDiagnostics.empty())
+            {
+                return std::unexpected(std::move(ScopeDiagnostics));
+            }
+            if (!HasSameContext(Outcome.m_Context))
+            {
+                return std::unexpected(DiagnosticCollection{
+                    MakeForeignContextDiagnostic("The BranchOutcome belongs to another builder.")
+                });
+            }
+            if (OpenOutcome->ParentScopeSerial != ParentSerial ||
+                Outcome.m_Entry != Entry || Outcome.m_ParentRegion != ParentRegion ||
+                Outcome.GetLiveArmCount() == 0U)
+            {
+                return std::unexpected(DiagnosticCollection{
+                    MakeBranchOutcomeDiagnostic("ContinueAt requires at least one live arm in this parent region.")
+                });
+            }
+            if (Outcome.m_TrueTail.has_value())
+            {
+                DiagnosticCollection TrueValidation = ValidateExecutionHandle(*Outcome.m_TrueTail, Entry, Outcome.m_TrueRegion);
+                if (!TrueValidation.empty())
+                {
+                    return std::unexpected(std::move(TrueValidation));
+                }
+            }
+            if (Outcome.m_FalseTail.has_value())
+            {
+                DiagnosticCollection FalseValidation = ValidateExecutionHandle(*Outcome.m_FalseTail, Entry, Outcome.m_FalseRegion);
+                if (!FalseValidation.empty())
+                {
+                    return std::unexpected(std::move(FalseValidation));
+                }
+            }
+            const NodeDescriptor* Descriptor = FindValidDescriptor(SequenceDescriptorIdentifier);
+            if (Descriptor == nullptr)
+            {
+                return std::unexpected(DescriptorFailure(SequenceDescriptorIdentifier, "The requested branch continuation descriptor is missing or invalid."));
+            }
+            const SequenceControlSchema* Schema = GetControlSchema<SequenceControlSchema>(*Descriptor);
+            if (Schema == nullptr || !Schema->ExecutionInput.IsValid() ||
+                Schema->ExecutionInput.GetValue() >= Descriptor->GetPins().size() ||
+                !Schema->AllowsMultipleIncoming ||
+                Descriptor->GetPins()[Schema->ExecutionInput.GetValue()].GetCardinality() != PinCardinality::Multiple)
+            {
+                return std::unexpected(DiagnosticCollection{
+                    MakeExecutionRoleDiagnostic("ContinueAt requires a Sequence input that accepts multiple control connections.")
+                });
+            }
+            if (m_NextNodeIdentifier == 0U)
+            {
+                return std::unexpected(DiagnosticCollection{
+                    MakeLifecycleDiagnostic("The graph builder exhausted its node identifier range.")
+                });
+            }
+
+            const NodeInstanceId NodeIdentifier(m_NextNodeIdentifier);
+            m_Graph.AddNode(NodeInstance{NodeIdentifier, SequenceDescriptorIdentifier, ParentRegion});
+            if (Outcome.m_TrueTail.has_value())
+            {
+                m_Graph.AddControlEdge(ControlEdge{
+                    Outcome.m_TrueTail->m_Node, Outcome.m_TrueTail->m_OutputPin,
+                    NodeIdentifier, Schema->ExecutionInput
+                });
+            }
+            if (Outcome.m_FalseTail.has_value())
+            {
+                m_Graph.AddControlEdge(ControlEdge{
+                    Outcome.m_FalseTail->m_Node, Outcome.m_FalseTail->m_OutputPin,
+                    NodeIdentifier, Schema->ExecutionInput
+                });
+            }
+            AdvanceIdentifier(m_NextNodeIdentifier);
+            ConsumeOpenBranchOutcome(Outcome.m_Serial);
+            Outcome.m_Serial = 0U;
+            Outcome.m_Context.reset();
+            NodeHandle Node(NodeIdentifier, SequenceDescriptorIdentifier, m_Context);
+            ExecutionHandle Output(NodeIdentifier, Schema->ExecutionOutput, Entry, ParentRegion, m_Context);
             return ExecutionNodeResult{std::move(Node), std::move(Output)};
         }
 

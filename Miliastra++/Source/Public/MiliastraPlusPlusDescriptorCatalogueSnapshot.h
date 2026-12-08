@@ -552,7 +552,8 @@ namespace MiliastraPlusPlus
                     Result["exitOutput"] = Value.ExitOutput.GetValue();
                     Result["repeatInput"] = Value.RepeatInput.GetValue();
                     Result["breakInput"] = Value.BreakInput.GetValue();
-                    Result["exitPolicy"] = Value.ExitPolicy == LoopExitPolicy::Conditional ? "Conditional" : "Unconditional";
+                    Result["exitPolicy"] = Value.ExitPolicy == LoopExitPolicy::Conditional ? "Conditional" :
+                        Value.ExitPolicy == LoopExitPolicy::Finite ? "Finite" : "Unconditional";
                     Result["conditionInput"] = Value.ConditionInput.has_value()
                         ? OrderedJson(Value.ConditionInput->GetValue())
                         : OrderedJson(nullptr);
@@ -632,7 +633,7 @@ namespace MiliastraPlusPlus
                 if (!Repeat.has_value()) return std::unexpected(Repeat.error());
                 if (!Break.has_value()) return std::unexpected(Break.error());
                 const std::string Policy = Value["exitPolicy"].get<std::string>();
-                if (Policy != "Conditional" && Policy != "Unconditional")
+                if (Policy != "Conditional" && Policy != "Finite" && Policy != "Unconditional")
                     return FailureExpected<std::optional<ExecutionControlSchema>>(DiagnosticCode::MalformedDescriptorCatalogueSnapshot, "Loop exit policy is invalid.");
                 std::optional<PinIndex> Condition;
                 if (!Value["conditionInput"].is_null())
@@ -643,7 +644,10 @@ namespace MiliastraPlusPlus
                 }
                 if ((Policy == "Conditional") != Condition.has_value())
                     return FailureExpected<std::optional<ExecutionControlSchema>>(DiagnosticCode::MalformedDescriptorCatalogueSnapshot, "Loop condition input does not match its exit policy.");
-                return std::optional<ExecutionControlSchema>(LoopControlSchema{*Input, *Body, *Exit, *Repeat, *Break, Policy == "Conditional" ? LoopExitPolicy::Conditional : LoopExitPolicy::Unconditional, Condition});
+                const LoopExitPolicy ExitPolicy = Policy == "Conditional" ? LoopExitPolicy::Conditional :
+                    Policy == "Finite" ? LoopExitPolicy::Finite : LoopExitPolicy::Unconditional;
+                return std::optional<ExecutionControlSchema>(LoopControlSchema{
+                    *Input, *Body, *Exit, *Repeat, *Break, ExitPolicy, Condition});
             }
             if (Kind == "Return")
             {

@@ -1110,7 +1110,7 @@ namespace
         MPP_CHECK(First->GetNodes()[1U].Position == SecondPosition);
     }
 
-    void TestGiaGraphResolverRejectsInvalidNodeIndex()
+    void TestGiaGraphResolverKeepsGraphIdentitySeparateFromWireIndex()
     {
         const auto Context = MakeAuthenticContext();
         MPP_CHECK(Context.has_value());
@@ -1118,6 +1118,7 @@ namespace
         MPP_CHECK(Backend.has_value());
         std::vector<GiaBackendNode> Nodes = Backend->GetNodes();
         Nodes[0U].Trace.GraphNode = NodeInstanceId(static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max()) + 1U);
+        const std::uint64_t ExpectedGraphIdentity = Nodes[0U].Trace.GraphNode.GetValue();
         const GiaBackendGraph Invalid = GiaBackendGraphDetail::CreateForTesting(
             Backend->GetHeader(),
             std::move(Nodes),
@@ -1126,8 +1127,11 @@ namespace
         );
         MPP_CHECK(Invalid.IsValid());
         const auto Result = Resolve(Invalid);
-        MPP_CHECK(!Result.has_value());
-        MPP_CHECK(HasCode(Result.error(), DiagnosticCode::InvalidGiaResolvedNodeIdentity));
+        MPP_CHECK(Result.has_value());
+        MPP_CHECK(Result->IsValid());
+        MPP_CHECK(Result->GetNodes().size() == 1U);
+        MPP_CHECK(Result->GetNodes()[0U].GraphNode.GetValue() == ExpectedGraphIdentity);
+        MPP_CHECK(Result->GetNodes()[0U].NodeIndex.GetValue() == 1);
     }
 
     void TestGiaGraphResolverRejectsDanglingOrDuplicateConnections()
@@ -1485,7 +1489,7 @@ int main()
     TestGiaGraphResolverPlacesAuthenticNodeAtOrigin();
     TestGiaGraphResolverPlacesDisconnectedNodesDeterministically();
     TestGiaGraphResolverPlacesCyclicControlGraphDeterministically();
-    TestGiaGraphResolverRejectsInvalidNodeIndex();
+    TestGiaGraphResolverKeepsGraphIdentitySeparateFromWireIndex();
     TestGiaGraphResolverRejectsDanglingOrDuplicateConnections();
     TestGiaGraphResolverReturnsNoPartialModelOnFailure();
     TestGiaGraphResolverOwnsResultAfterInputsExpire();

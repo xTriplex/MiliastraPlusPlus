@@ -169,7 +169,16 @@ namespace MiliastraPlusPlus
         GiaProtobufSerializationFailure,
         GiaProtobufDecodeFailure,
         InvalidGiaDecodedProtobuf,
-        GiaProtobufModelMismatch
+        GiaProtobufModelMismatch,
+        InvalidGiaArtifactWriteRequest,
+        GiaArtifactParentDirectoryFailure,
+        GiaArtifactDestinationConflict,
+        GiaArtifactDestinationTypeUnsupported,
+        GiaArtifactTemporaryFileFailure,
+        GiaArtifactTemporaryWriteFailure,
+        GiaArtifactTemporaryFinalizeFailure,
+        GiaArtifactPublishFailure,
+        GiaArtifactCleanupFailure
     };
 
     /// Callers can branch on Code; Message carries human-readable context.

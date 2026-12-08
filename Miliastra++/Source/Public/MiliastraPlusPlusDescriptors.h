@@ -73,6 +73,7 @@ namespace MiliastraPlusPlus
     enum class LoopExitPolicy
     {
         Conditional,
+        Finite,
         Unconditional
     };
 
@@ -85,6 +86,7 @@ namespace MiliastraPlusPlus
     {
         PinIndex ExecutionInput;
         PinIndex ExecutionOutput;
+        bool AllowsMultipleIncoming = false;
     };
 
     struct BranchControlSchema
@@ -434,7 +436,9 @@ namespace MiliastraPlusPlus
                 }
                 else if constexpr (std::is_same_v<Schema, SequenceControlSchema>)
                 {
-                    return AddFlowRole(Control.ExecutionInput, PinDirection::Input) && AddFlowRole(Control.ExecutionOutput, PinDirection::Output);
+                    return AddFlowRole(Control.ExecutionInput, PinDirection::Input,
+                            Control.AllowsMultipleIncoming ? PinCardinality::Multiple : PinCardinality::Single) &&
+                        AddFlowRole(Control.ExecutionOutput, PinDirection::Output);
                 }
                 else if constexpr (std::is_same_v<Schema, BranchControlSchema>)
                 {
@@ -449,7 +453,9 @@ namespace MiliastraPlusPlus
                 }
                 else if constexpr (std::is_same_v<Schema, LoopControlSchema>)
                 {
-                    const bool PolicyValid = Control.ExitPolicy == LoopExitPolicy::Conditional || Control.ExitPolicy == LoopExitPolicy::Unconditional;
+                    const bool PolicyValid = Control.ExitPolicy == LoopExitPolicy::Conditional ||
+                        Control.ExitPolicy == LoopExitPolicy::Finite ||
+                        Control.ExitPolicy == LoopExitPolicy::Unconditional;
                     if (!PolicyValid)
                     {
                         return false;

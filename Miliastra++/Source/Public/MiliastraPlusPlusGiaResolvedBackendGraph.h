@@ -18,12 +18,14 @@ namespace MiliastraPlusPlus
 {
     enum class GiaResolvedGraphUnitClass : std::int32_t
     {
-        Node = 1
+        Node = 1,
+        Basic = 5
     };
 
     enum class GiaResolvedGraphUnitType : std::int32_t
     {
-        ClientGraph = 3
+        ClientGraph = 3,
+        ServerGraph = 0
     };
 
     enum class GiaResolvedNodeGraphClass : std::int32_t
@@ -82,8 +84,11 @@ namespace MiliastraPlusPlus
         GiaExportTargetProfile TargetProfile = GiaExportTargetProfile::ClientBooleanFilter;
         GiaExportMode Mode = GiaExportMode::Beyond;
         GiaGraphIdentifier GraphIdentifier;
+        GiaGraphIdentifier LevelIdentifier;
         std::string GraphName;
+        std::string AssetFileName;
         GiaUniqueIdentifier UniqueIdentifier;
+        std::uint64_t TimestampSeconds = 0U;
         float EvaluationInterval = 0.0F;
         std::int32_t GraphType = 0;
         std::int32_t GraphWhich = 0;
@@ -96,23 +101,38 @@ namespace MiliastraPlusPlus
 
         [[nodiscard]] bool IsValid() const noexcept
         {
-            return CatalogueIdentity.IsValid() &&
+            const bool HasValidSharedFields = CatalogueIdentity.IsValid() &&
                 MappingSchemaVersion.GetValue() == 1U &&
-                TargetProfile == GiaExportTargetProfile::ClientBooleanFilter &&
                 Mode == GiaExportMode::Beyond &&
                 GraphIdentifier.IsValid() &&
+                LevelIdentifier.IsValid() &&
                 !GraphName.empty() &&
+                !AssetFileName.empty() &&
                 UniqueIdentifier.IsValid() &&
                 std::isfinite(EvaluationInterval) &&
                 EvaluationInterval >= 0.0F &&
-                GraphType == 20001 &&
-                GraphWhich == 10 &&
-                RootClass == GiaResolvedGraphUnitClass::Node &&
-                RootType == GiaResolvedGraphUnitType::ClientGraph &&
                 InnerClass == GiaResolvedNodeGraphClass::UserDefined &&
                 InnerKind == GiaResolvedNodeGraphKind::NodeGraph &&
-                EntrySlotIndex == 1 &&
                 !RootModeFlag.has_value();
+            if (!HasValidSharedFields)
+            {
+                return false;
+            }
+
+            switch (TargetProfile)
+            {
+            case GiaExportTargetProfile::ClientBooleanFilter:
+                return GraphType == 20001 && GraphWhich == 10 &&
+                    RootClass == GiaResolvedGraphUnitClass::Node &&
+                    RootType == GiaResolvedGraphUnitType::ClientGraph &&
+                    EntrySlotIndex == 1;
+            case GiaExportTargetProfile::ServerEntity:
+                return EvaluationInterval == 0.0F && GraphType == 20000 && GraphWhich == 9 &&
+                    RootClass == GiaResolvedGraphUnitClass::Basic &&
+                    RootType == GiaResolvedGraphUnitType::ServerGraph &&
+                    EntrySlotIndex == 0;
+            }
+            return false;
         }
 
         bool operator==(const GiaResolvedGraphHeader&) const = default;
@@ -142,13 +162,28 @@ namespace MiliastraPlusPlus
         {
             return LiteralEncoding == GiaLiteralEncodingKind::None ||
                 LiteralEncoding == GiaLiteralEncodingKind::Boolean ||
-                LiteralEncoding == GiaLiteralEncodingKind::Enum;
+                LiteralEncoding == GiaLiteralEncodingKind::Enum ||
+                LiteralEncoding == GiaLiteralEncodingKind::String ||
+                LiteralEncoding == GiaLiteralEncodingKind::Integer;
         }
 
         [[nodiscard]] inline bool IsSupportedSemanticType(const TypeDesc& Type)
         {
             return Type.GetKind() == TypeDesc::Kind::Boolean ||
-                (Type.GetKind() == TypeDesc::Kind::Enum && Type.GetEnumTypeIdentity() == EnumTypeIdentity("filter_return_type"));
+                Type.GetKind() == TypeDesc::Kind::Integer ||
+                Type.GetKind() == TypeDesc::Kind::String ||
+                Type.GetKind() == TypeDesc::Kind::Entity ||
+                Type.GetKind() == TypeDesc::Kind::GUID ||
+                Type.GetKind() == TypeDesc::Kind::PrefabId ||
+                Type.GetKind() == TypeDesc::Kind::Vector3 ||
+                (Type.GetKind() == TypeDesc::Kind::List && Type.GetElementType() != nullptr &&
+                    (Type.GetElementType()->GetKind() == TypeDesc::Kind::Integer ||
+                        Type.GetElementType()->GetKind() == TypeDesc::Kind::Float ||
+                        Type.GetElementType()->GetKind() == TypeDesc::Kind::GUID ||
+                        Type.GetElementType()->GetKind() == TypeDesc::Kind::PrefabId)) ||
+                (Type.GetKind() == TypeDesc::Kind::Enum &&
+                    (Type.GetEnumTypeIdentity() == EnumTypeIdentity("filter_return_type") ||
+                        Type.GetEnumTypeIdentity() == EnumTypeIdentity("MathematicalOperator")));
         }
 
         [[nodiscard]] inline bool IsLiteralCompatible(const LiteralValue& Literal, const TypeDesc& Type)
@@ -161,6 +196,14 @@ namespace MiliastraPlusPlus
             if (Type.GetKind() == TypeDesc::Kind::Boolean)
             {
                 return Literal.Is<bool>();
+            }
+            if (Type.GetKind() == TypeDesc::Kind::Integer)
+            {
+                return Literal.Is<std::int64_t>();
+            }
+            if (Type.GetKind() == TypeDesc::Kind::String)
+            {
+                return Literal.Is<std::string>();
             }
 
             if (Type.GetKind() == TypeDesc::Kind::Enum)
@@ -185,12 +228,72 @@ namespace MiliastraPlusPlus
 
             if (SemanticType.GetKind() == TypeDesc::Kind::Boolean)
             {
-                if (BackendTypeCode.GetValue() != 5 || LiteralEncoding != GiaLiteralEncodingKind::Boolean)
+                if ((BackendTypeCode.GetValue() != 4 && BackendTypeCode.GetValue() != 5) ||
+                    LiteralEncoding != GiaLiteralEncodingKind::Boolean)
                 {
                     return false;
                 }
             }
-            else if (BackendTypeCode.GetValue() != 13 || LiteralEncoding != GiaLiteralEncodingKind::Enum)
+            else if (SemanticType.GetKind() == TypeDesc::Kind::String)
+            {
+                if (BackendTypeCode.GetValue() != 6 || LiteralEncoding != GiaLiteralEncodingKind::String)
+                {
+                    return false;
+                }
+            }
+            else if (SemanticType.GetKind() == TypeDesc::Kind::Integer)
+            {
+                if (BackendTypeCode.GetValue() != 3 || LiteralEncoding != GiaLiteralEncodingKind::Integer)
+                {
+                    return false;
+                }
+            }
+            else if (SemanticType.GetKind() == TypeDesc::Kind::Entity)
+            {
+                return BackendTypeCode.GetValue() == 1 && LiteralEncoding == GiaLiteralEncodingKind::None &&
+                    SourceKind == GiaBackendInputValueSourceKind::DataConnection && !Literal.has_value();
+            }
+            else if (SemanticType.GetKind() == TypeDesc::Kind::GUID)
+            {
+                return BackendTypeCode.GetValue() == 2 && LiteralEncoding == GiaLiteralEncodingKind::None &&
+                    SourceKind == GiaBackendInputValueSourceKind::DataConnection && !Literal.has_value();
+            }
+            else if (SemanticType.GetKind() == TypeDesc::Kind::PrefabId)
+            {
+                return BackendTypeCode.GetValue() == 21 && LiteralEncoding == GiaLiteralEncodingKind::None &&
+                    SourceKind == GiaBackendInputValueSourceKind::DataConnection && !Literal.has_value();
+            }
+            else if (SemanticType.GetKind() == TypeDesc::Kind::Vector3)
+            {
+                return BackendTypeCode.GetValue() == 12 && LiteralEncoding == GiaLiteralEncodingKind::None &&
+                    SourceKind == GiaBackendInputValueSourceKind::DataConnection && !Literal.has_value();
+            }
+            else if (SemanticType.GetKind() == TypeDesc::Kind::List && SemanticType.GetElementType() != nullptr)
+            {
+                const TypeDesc::Kind ElementKind = SemanticType.GetElementType()->GetKind();
+                const std::int32_t ExpectedTypeCode = ElementKind == TypeDesc::Kind::Integer ? 8 :
+                    ElementKind == TypeDesc::Kind::Float ? 10 :
+                    ElementKind == TypeDesc::Kind::GUID ? 7 :
+                    ElementKind == TypeDesc::Kind::PrefabId ? 23 : 0;
+                if (ExpectedTypeCode == 0)
+                {
+                    return false;
+                }
+                return BackendTypeCode.GetValue() == ExpectedTypeCode && LiteralEncoding == GiaLiteralEncodingKind::None &&
+                    SourceKind == GiaBackendInputValueSourceKind::DataConnection && !Literal.has_value();
+            }
+            else if (SemanticType.GetKind() == TypeDesc::Kind::Enum)
+            {
+                const bool IsClientFilterReturn = SemanticType.GetEnumTypeIdentity() == EnumTypeIdentity("filter_return_type") &&
+                    BackendTypeCode.GetValue() == 13;
+                const bool IsServerMathOperator = SemanticType.GetEnumTypeIdentity() == EnumTypeIdentity("MathematicalOperator") &&
+                    BackendTypeCode.GetValue() == 14;
+                if ((!IsClientFilterReturn && !IsServerMathOperator) || LiteralEncoding != GiaLiteralEncodingKind::Enum)
+                {
+                    return false;
+                }
+            }
+            else
             {
                 return false;
             }
@@ -240,6 +343,8 @@ namespace MiliastraPlusPlus
         GiaLiteralEncodingKind LiteralEncoding = GiaLiteralEncodingKind::None;
         GiaPinEmissionPolicy EmissionPolicy = GiaPinEmissionPolicy::Omit;
         bool IsConnectable = false;
+        bool AllowsMultipleIncomingControlConnections = false;
+        std::optional<std::int32_t> ConcreteValueIndex;
         std::optional<GiaResolvedInputValue> InputValue;
 
         [[nodiscard]] bool IsValid() const
@@ -251,7 +356,10 @@ namespace MiliastraPlusPlus
                 !BackendTypeCode.IsValid() ||
                 !GiaResolvedBackendGraphDetail::IsValidLiteralEncoding(LiteralEncoding) ||
                 (EmissionPolicy != GiaPinEmissionPolicy::Emit &&
-                    EmissionPolicy != GiaPinEmissionPolicy::Omit))
+                    EmissionPolicy != GiaPinEmissionPolicy::Omit) ||
+                (AllowsMultipleIncomingControlConnections && Kind != GiaPinKind::InputFlow) ||
+                (ConcreteValueIndex.has_value() && *ConcreteValueIndex < 0) ||
+                (ConcreteValueIndex.has_value() && Kind != GiaPinKind::InputParameter && Kind != GiaPinKind::OutputParameter))
             {
                 return false;
             }
@@ -322,6 +430,21 @@ namespace MiliastraPlusPlus
         }
 
         bool operator==(const GiaResolvedControlConnection&) const = default;
+    };
+
+    struct GiaResolvedGraphVariable
+    {
+        std::string Name;
+        TypeDesc Type = TypeDesc::Integer();
+        std::optional<std::int32_t> IntegerValue;
+        bool Exposed = false;
+
+        [[nodiscard]] bool IsValid() const noexcept
+        {
+            return GiaBackendGraphVariable{Name, Type, IntegerValue, Exposed}.IsValid();
+        }
+
+        bool operator==(const GiaResolvedGraphVariable&) const = default;
     };
 
     struct GiaResolvedNode
@@ -476,7 +599,8 @@ namespace MiliastraPlusPlus
             GiaResolvedGraphHeader Header,
             std::vector<GiaResolvedNode> Nodes,
             std::vector<GiaResolvedDataConnection> DataConnections,
-            std::vector<GiaResolvedControlConnection> ControlConnections);
+            std::vector<GiaResolvedControlConnection> ControlConnections,
+            std::vector<GiaResolvedGraphVariable> Variables = {});
     }
 
     class GiaResolvedBackendGraph final
@@ -507,26 +631,53 @@ namespace MiliastraPlusPlus
             return m_ControlConnections;
         }
 
+        [[nodiscard]] const std::vector<GiaResolvedGraphVariable>& GetVariables() const noexcept
+        {
+            return m_Variables;
+        }
+
         [[nodiscard]] bool IsValid() const
         {
-            if (!m_Header.IsValid() || m_Nodes.empty())
+            if (!m_Header.IsValid() || m_Nodes.empty() ||
+                (!m_Variables.empty() && m_Header.TargetProfile != GiaExportTargetProfile::ServerEntity))
             {
                 return false;
+            }
+
+            for (std::size_t Index = 0U; Index < m_Variables.size(); ++Index)
+            {
+                if (!m_Variables[Index].IsValid())
+                {
+                    return false;
+                }
+                for (std::size_t PriorIndex = 0U; PriorIndex < Index; ++PriorIndex)
+                {
+                    if (m_Variables[PriorIndex].Name == m_Variables[Index].Name)
+                    {
+                        return false;
+                    }
+                }
             }
 
             for (std::size_t Index = 0U; Index < m_Nodes.size(); ++Index)
             {
                 const GiaResolvedNode& Node = m_Nodes[Index];
-                if (!Node.IsValid() ||
-                    Node.GraphNode.GetValue() > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max()) ||
-                    Node.GraphNode.GetValue() != static_cast<std::uint64_t>(Node.NodeIndex.GetValue()))
+                if (!Node.IsValid())
                 {
                     return false;
                 }
 
-                if (Index > 0U && (m_Nodes[Index - 1U].GraphNode >= Node.GraphNode || m_Nodes[Index - 1U].NodeIndex >= Node.NodeIndex))
+                if (Index > 0U && m_Nodes[Index - 1U].GraphNode >= Node.GraphNode)
                 {
                     return false;
+                }
+
+                for (std::size_t PreviousIndex = 0U; PreviousIndex < Index; ++PreviousIndex)
+                {
+                    if (m_Nodes[PreviousIndex].NodeIndex == Node.NodeIndex)
+                    {
+                        return false;
+                    }
                 }
             }
 
@@ -600,7 +751,7 @@ namespace MiliastraPlusPlus
                         return false;
                     }
 
-                    if (ControlCount > 1U)
+                    if (ControlCount > 1U && !Pin.AllowsMultipleIncomingControlConnections)
                     {
                         return false;
                     }
@@ -615,7 +766,7 @@ namespace MiliastraPlusPlus
             return m_Header == Other.m_Header &&
                 m_Nodes == Other.m_Nodes &&
                 m_DataConnections == Other.m_DataConnections &&
-                m_ControlConnections == Other.m_ControlConnections;
+                m_ControlConnections == Other.m_ControlConnections && m_Variables == Other.m_Variables;
         }
 
     private:
@@ -625,17 +776,20 @@ namespace MiliastraPlusPlus
             GiaResolvedGraphHeader Header,
             std::vector<GiaResolvedNode> Nodes,
             std::vector<GiaResolvedDataConnection> DataConnections,
-            std::vector<GiaResolvedControlConnection> ControlConnections);
+            std::vector<GiaResolvedControlConnection> ControlConnections,
+            std::vector<GiaResolvedGraphVariable> Variables);
 
         GiaResolvedBackendGraph(
             GiaResolvedGraphHeader Header,
             std::vector<GiaResolvedNode> Nodes,
             std::vector<GiaResolvedDataConnection> DataConnections,
-            std::vector<GiaResolvedControlConnection> ControlConnections)
+            std::vector<GiaResolvedControlConnection> ControlConnections,
+            std::vector<GiaResolvedGraphVariable> Variables)
             : m_Header(std::move(Header))
             , m_Nodes(std::move(Nodes))
             , m_DataConnections(std::move(DataConnections))
             , m_ControlConnections(std::move(ControlConnections))
+            , m_Variables(std::move(Variables))
         {
         }
 
@@ -733,6 +887,7 @@ namespace MiliastraPlusPlus
         std::vector<GiaResolvedNode> m_Nodes;
         std::vector<GiaResolvedDataConnection> m_DataConnections;
         std::vector<GiaResolvedControlConnection> m_ControlConnections;
+        std::vector<GiaResolvedGraphVariable> m_Variables;
     };
 
     namespace GiaResolvedBackendGraphDetail
@@ -741,9 +896,11 @@ namespace MiliastraPlusPlus
             GiaResolvedGraphHeader Header,
             std::vector<GiaResolvedNode> Nodes,
             std::vector<GiaResolvedDataConnection> DataConnections,
-            std::vector<GiaResolvedControlConnection> ControlConnections)
+            std::vector<GiaResolvedControlConnection> ControlConnections,
+            std::vector<GiaResolvedGraphVariable> Variables)
         {
-            return GiaResolvedBackendGraph(std::move(Header), std::move(Nodes), std::move(DataConnections), std::move(ControlConnections));
+            return GiaResolvedBackendGraph(
+                std::move(Header), std::move(Nodes), std::move(DataConnections), std::move(ControlConnections), std::move(Variables));
         }
     }
 }

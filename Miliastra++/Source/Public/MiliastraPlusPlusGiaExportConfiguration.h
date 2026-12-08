@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <compare>
 #include <cstdint>
@@ -14,7 +15,8 @@ namespace MiliastraPlusPlus
 {
     enum class GiaExportTargetProfile
     {
-        ClientBooleanFilter
+        ClientBooleanFilter,
+        ServerEntity
     };
 
     enum class GiaExportMode
@@ -38,6 +40,7 @@ namespace MiliastraPlusPlus
             switch (Profile)
             {
             case GiaExportTargetProfile::ClientBooleanFilter:
+            case GiaExportTargetProfile::ServerEntity:
                 return true;
             }
             return false;
@@ -120,7 +123,10 @@ namespace MiliastraPlusPlus
             GiaGraphIdentifier GraphIdentifier,
             std::string GraphName,
             GiaUniqueIdentifier UniqueIdentifier,
-            std::optional<double> EvaluationInterval = std::nullopt)
+            std::optional<double> EvaluationInterval = std::nullopt,
+            GiaGraphIdentifier LevelIdentifier = {},
+            std::uint64_t TimestampSeconds = 0U,
+            std::string AssetFileName = {})
         {
             DiagnosticCollection Diagnostics;
 
@@ -155,7 +161,22 @@ namespace MiliastraPlusPlus
                 return std::unexpected(std::move(Diagnostics));
             }
 
-            return GiaExportConfiguration(TargetProfile, Mode, GraphIdentifier, std::move(GraphName), UniqueIdentifier, ResolvedEvaluationInterval);
+            if (!LevelIdentifier.IsValid())
+            {
+                LevelIdentifier = GraphIdentifier;
+            }
+            if (AssetFileName.empty())
+            {
+                AssetFileName = GraphName;
+            }
+            std::replace_if(AssetFileName.begin(), AssetFileName.end(),
+                [](char Character) { return Character == '-' || Character == '/' || Character == '\\'; }, '_');
+            if (!AssetFileName.ends_with(".gia"))
+            {
+                AssetFileName += ".gia";
+            }
+            return GiaExportConfiguration(TargetProfile, Mode, GraphIdentifier, std::move(GraphName), UniqueIdentifier,
+                ResolvedEvaluationInterval, LevelIdentifier, TimestampSeconds, std::move(AssetFileName));
         }
 
         [[nodiscard]] GiaExportTargetProfile GetTargetProfile() const noexcept
@@ -183,6 +204,21 @@ namespace MiliastraPlusPlus
             return m_UniqueIdentifier;
         }
 
+        [[nodiscard]] GiaGraphIdentifier GetLevelIdentifier() const noexcept
+        {
+            return m_LevelIdentifier;
+        }
+
+        [[nodiscard]] std::uint64_t GetTimestampSeconds() const noexcept
+        {
+            return m_TimestampSeconds;
+        }
+
+        [[nodiscard]] const std::string& GetAssetFileName() const noexcept
+        {
+            return m_AssetFileName;
+        }
+
         [[nodiscard]] double GetEvaluationInterval() const noexcept
         {
             return m_EvaluationInterval;
@@ -195,6 +231,8 @@ namespace MiliastraPlusPlus
                 m_GraphIdentifier.IsValid() &&
                 !m_GraphName.empty() &&
                 m_UniqueIdentifier.IsValid() &&
+                m_LevelIdentifier.IsValid() &&
+                !m_AssetFileName.empty() &&
                 std::isfinite(m_EvaluationInterval) &&
                 m_EvaluationInterval >= 0.0;
         }
@@ -208,12 +246,18 @@ namespace MiliastraPlusPlus
             GiaGraphIdentifier GraphIdentifier,
             std::string GraphName,
             GiaUniqueIdentifier UniqueIdentifier,
-            double EvaluationInterval)
+            double EvaluationInterval,
+            GiaGraphIdentifier LevelIdentifier,
+            std::uint64_t TimestampSeconds,
+            std::string AssetFileName)
             : m_TargetProfile(TargetProfile)
             , m_Mode(Mode)
             , m_GraphIdentifier(GraphIdentifier)
             , m_GraphName(std::move(GraphName))
             , m_UniqueIdentifier(UniqueIdentifier)
+            , m_LevelIdentifier(LevelIdentifier)
+            , m_TimestampSeconds(TimestampSeconds)
+            , m_AssetFileName(std::move(AssetFileName))
             , m_EvaluationInterval(EvaluationInterval)
         {
         }
@@ -223,6 +267,9 @@ namespace MiliastraPlusPlus
         GiaGraphIdentifier m_GraphIdentifier;
         std::string m_GraphName;
         GiaUniqueIdentifier m_UniqueIdentifier;
+        GiaGraphIdentifier m_LevelIdentifier;
+        std::uint64_t m_TimestampSeconds;
+        std::string m_AssetFileName;
         double m_EvaluationInterval;
     };
 }

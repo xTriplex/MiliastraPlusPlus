@@ -187,7 +187,9 @@ namespace MiliastraPlusPlus
     {
         None,
         Boolean,
-        Enum
+        Enum,
+        String,
+        Integer
     };
 
     class GiaBackendTypeCode final
@@ -227,7 +229,9 @@ namespace MiliastraPlusPlus
             GiaBackendTypeCode BackendTypeCode,
             GiaLiteralEncodingKind LiteralEncoding,
             GiaPinEmissionPolicy EmissionPolicy,
-            bool IsConnectable)
+            bool IsConnectable,
+            bool AllowsMultipleIncomingControlConnections = false,
+            std::optional<std::int32_t> ConcreteValueIndex = std::nullopt)
             : m_SemanticPinIndex(SemanticPinIndex)
             , m_PinKind(PinKind)
             , m_BackendIndex(BackendIndex)
@@ -236,6 +240,8 @@ namespace MiliastraPlusPlus
             , m_LiteralEncoding(LiteralEncoding)
             , m_EmissionPolicy(EmissionPolicy)
             , m_IsConnectable(IsConnectable)
+            , m_AllowsMultipleIncomingControlConnections(AllowsMultipleIncomingControlConnections)
+            , m_ConcreteValueIndex(std::move(ConcreteValueIndex))
         {
         }
 
@@ -281,6 +287,16 @@ namespace MiliastraPlusPlus
             return m_IsConnectable;
         }
 
+        [[nodiscard]] bool AllowsMultipleIncomingControlConnections() const noexcept
+        {
+            return m_AllowsMultipleIncomingControlConnections;
+        }
+
+        [[nodiscard]] const std::optional<std::int32_t>& GetConcreteValueIndex() const noexcept
+        {
+            return m_ConcreteValueIndex;
+        }
+
         bool operator==(const GiaBackendPinMapping&) const = default;
 
     private:
@@ -292,6 +308,8 @@ namespace MiliastraPlusPlus
         GiaLiteralEncodingKind m_LiteralEncoding;
         GiaPinEmissionPolicy m_EmissionPolicy;
         bool m_IsConnectable;
+        bool m_AllowsMultipleIncomingControlConnections;
+        std::optional<std::int32_t> m_ConcreteValueIndex;
     };
 
     /// ExternalNodeIdentity is an opaque exact lookup key and is never parsed here.
@@ -421,7 +439,7 @@ namespace MiliastraPlusPlus
 
         [[nodiscard]] constexpr bool IsSupportedTargetProfile(GiaExportTargetProfile Profile)
         {
-            return Profile == GiaExportTargetProfile::ClientBooleanFilter;
+            return Profile == GiaExportTargetProfile::ClientBooleanFilter || Profile == GiaExportTargetProfile::ServerEntity;
         }
 
         [[nodiscard]] constexpr bool IsSupportedMode(GiaExportMode Mode)
@@ -464,6 +482,8 @@ namespace MiliastraPlusPlus
             case GiaLiteralEncodingKind::None:
             case GiaLiteralEncodingKind::Boolean:
             case GiaLiteralEncodingKind::Enum:
+            case GiaLiteralEncodingKind::String:
+            case GiaLiteralEncodingKind::Integer:
                 return true;
             }
             return false;
@@ -488,7 +508,8 @@ namespace MiliastraPlusPlus
                 Left.GetBackendTypeCode().GetValue(),
                 static_cast<int>(Left.GetLiteralEncoding()),
                 static_cast<int>(Left.GetEmissionPolicy()),
-                Left.IsConnectable()
+                Left.IsConnectable(),
+                Left.GetConcreteValueIndex()
             } < std::tuple{
                 Right.GetSemanticPinIndex().GetValue(),
                 static_cast<int>(Right.GetPinKind()),
@@ -497,7 +518,8 @@ namespace MiliastraPlusPlus
                 Right.GetBackendTypeCode().GetValue(),
                 static_cast<int>(Right.GetLiteralEncoding()),
                 static_cast<int>(Right.GetEmissionPolicy()),
-                Right.IsConnectable()
+                Right.IsConnectable(),
+                Right.GetConcreteValueIndex()
             };
         }
 
@@ -627,7 +649,11 @@ namespace MiliastraPlusPlus
             !m_BackendTypeCode.IsValid() ||
             !GiaBackendMappingDetail::IsValidPinKind(m_PinKind) ||
             !GiaBackendMappingDetail::IsValidEmissionPolicy(m_EmissionPolicy) ||
-            !GiaBackendMappingDetail::IsValidLiteralEncoding(m_LiteralEncoding))
+            !GiaBackendMappingDetail::IsValidLiteralEncoding(m_LiteralEncoding) ||
+            (m_AllowsMultipleIncomingControlConnections && m_PinKind != GiaPinKind::InputFlow) ||
+            (m_ConcreteValueIndex.has_value() && *m_ConcreteValueIndex < 0) ||
+            (m_ConcreteValueIndex.has_value() && m_PinKind != GiaPinKind::InputParameter &&
+                m_PinKind != GiaPinKind::OutputParameter))
         {
             return false;
         }
@@ -646,7 +672,8 @@ namespace MiliastraPlusPlus
             return false;
         }
 
-        if (m_EmissionPolicy == GiaPinEmissionPolicy::Omit && (m_IsConnectable || m_LiteralEncoding != GiaLiteralEncodingKind::None))
+        if (m_EmissionPolicy == GiaPinEmissionPolicy::Omit &&
+            (m_IsConnectable || m_LiteralEncoding != GiaLiteralEncodingKind::None || m_AllowsMultipleIncomingControlConnections))
         {
             return false;
         }

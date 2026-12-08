@@ -104,7 +104,7 @@ namespace MiliastraPlusPlus
             return Result;
         }
 
-        [[nodiscard]] inline bool IsSupportedType(const TypeDesc& Type)
+        [[nodiscard]] inline bool IsSupportedType(const TypeDesc& Type, GiaExportTargetProfile TargetProfile)
         {
             if (!Type.IsValid())
             {
@@ -115,18 +115,63 @@ namespace MiliastraPlusPlus
             {
                 return true;
             }
-            return Type.GetKind() == TypeDesc::Kind::Enum && Type.GetEnumTypeIdentity() == EnumTypeIdentity("filter_return_type");
+            if (Type.GetKind() == TypeDesc::Kind::String)
+            {
+                return TargetProfile == GiaExportTargetProfile::ServerEntity;
+            }
+            if (Type.GetKind() == TypeDesc::Kind::Integer)
+            {
+                return TargetProfile == GiaExportTargetProfile::ServerEntity;
+            }
+            if (Type.GetKind() == TypeDesc::Kind::Entity || Type.GetKind() == TypeDesc::Kind::GUID ||
+                Type.GetKind() == TypeDesc::Kind::PrefabId)
+            {
+                return TargetProfile == GiaExportTargetProfile::ServerEntity;
+            }
+            if (Type.GetKind() == TypeDesc::Kind::Vector3)
+            {
+                return TargetProfile == GiaExportTargetProfile::ServerEntity;
+            }
+            if (Type.GetKind() == TypeDesc::Kind::List)
+            {
+                if (TargetProfile != GiaExportTargetProfile::ServerEntity || Type.GetElementType() == nullptr)
+                {
+                    return false;
+                }
+                const TypeDesc::Kind ElementKind = Type.GetElementType()->GetKind();
+                return ElementKind == TypeDesc::Kind::Integer || ElementKind == TypeDesc::Kind::Float ||
+                    ElementKind == TypeDesc::Kind::GUID || ElementKind == TypeDesc::Kind::PrefabId;
+            }
+            if (Type.GetKind() == TypeDesc::Kind::Enum)
+            {
+                return (TargetProfile == GiaExportTargetProfile::ClientBooleanFilter &&
+                    Type.GetEnumTypeIdentity() == EnumTypeIdentity("filter_return_type")) ||
+                    (TargetProfile == GiaExportTargetProfile::ServerEntity &&
+                        Type.GetEnumTypeIdentity() == EnumTypeIdentity("MathematicalOperator"));
+            }
+            return false;
         }
 
-        [[nodiscard]] inline bool IsLiteralCompatible(const LiteralValue& Literal, const TypeDesc& Type)
+        [[nodiscard]] inline bool IsLiteralCompatible(
+            const LiteralValue& Literal,
+            const TypeDesc& Type,
+            GiaExportTargetProfile TargetProfile)
         {
-            if (!IsSupportedType(Type) || !Literal.IsValid())
+            if (!IsSupportedType(Type, TargetProfile) || !Literal.IsValid())
             {
                 return false;
             }
             if (Type.GetKind() == TypeDesc::Kind::Boolean)
             {
                 return Literal.Is<bool>();
+            }
+            if (Type.GetKind() == TypeDesc::Kind::Integer)
+            {
+                return Literal.Is<std::int64_t>();
+            }
+            if (Type.GetKind() == TypeDesc::Kind::String)
+            {
+                return Literal.Is<std::string>();
             }
             return Literal.Is<EnumLiteralValue>() && Literal.TryGet<EnumLiteralValue>()->GetEnumTypeIdentity() == Type.GetEnumTypeIdentity();
         }
@@ -197,6 +242,20 @@ namespace MiliastraPlusPlus
                 Mapping.GetLiteralEncoding() == GiaLiteralEncodingKind::Boolean;
         }
 
+        [[nodiscard]] inline bool IsStringTuple(const PinSchema& Pin, const GiaBackendPinMapping& Mapping)
+        {
+            return Pin.GetType().GetKind() == TypeDesc::Kind::String &&
+                Mapping.GetBackendTypeCode().GetValue() == 6 &&
+                Mapping.GetLiteralEncoding() == GiaLiteralEncodingKind::String;
+        }
+
+        [[nodiscard]] inline bool IsIntegerTuple(const PinSchema& Pin, const GiaBackendPinMapping& Mapping)
+        {
+            return Pin.GetType().GetKind() == TypeDesc::Kind::Integer &&
+                Mapping.GetBackendTypeCode().GetValue() == 3 &&
+                Mapping.GetLiteralEncoding() == GiaLiteralEncodingKind::Integer;
+        }
+
         [[nodiscard]] inline bool IsEnumTuple(const PinSchema& Pin, const GiaBackendPinMapping& Mapping)
         {
             return Pin.GetType().GetKind() == TypeDesc::Kind::Enum &&
@@ -207,7 +266,10 @@ namespace MiliastraPlusPlus
                 Mapping.GetLiteralEncoding() == GiaLiteralEncodingKind::Enum;
         }
 
-        [[nodiscard]] inline bool IsSupportedDataTypeTuple(const PinSchema& Pin, const GiaBackendPinMapping& Mapping)
+        [[nodiscard]] inline bool IsSupportedDataTypeTuple(
+            const PinSchema& Pin,
+            const GiaBackendPinMapping& Mapping,
+            GiaExportTargetProfile TargetProfile)
         {
             const bool DirectionMatches = (Pin.GetDirection() == PinDirection::Input && Mapping.GetPinKind() == GiaPinKind::InputParameter) ||
                 (Pin.GetDirection() == PinDirection::Output && Mapping.GetPinKind() == GiaPinKind::OutputParameter);
@@ -217,32 +279,121 @@ namespace MiliastraPlusPlus
             }
             if (Pin.GetType().GetKind() == TypeDesc::Kind::Boolean)
             {
-                return Mapping.GetBackendTypeCode().GetValue() == 5;
+                const std::int32_t ExpectedTypeCode = TargetProfile == GiaExportTargetProfile::ServerEntity ? 4 : 5;
+                return Mapping.GetBackendTypeCode().GetValue() == ExpectedTypeCode;
             }
-            return Pin.GetType().GetKind() == TypeDesc::Kind::Enum &&
-                Pin.GetType().GetEnumTypeIdentity() ==
-                    EnumTypeIdentity("filter_return_type") &&
-                Mapping.GetBackendTypeCode().GetValue() == 13;
+            if (Pin.GetType().GetKind() == TypeDesc::Kind::String)
+            {
+                return Mapping.GetBackendTypeCode().GetValue() == 6;
+            }
+            if (Pin.GetType().GetKind() == TypeDesc::Kind::Integer)
+            {
+                return Mapping.GetBackendTypeCode().GetValue() == 3;
+            }
+            if (Pin.GetType().GetKind() == TypeDesc::Kind::List)
+            {
+                if (Pin.GetType().GetElementType() == nullptr)
+                {
+                    return false;
+                }
+                const TypeDesc::Kind ElementKind = Pin.GetType().GetElementType()->GetKind();
+                const std::int32_t ExpectedTypeCode = ElementKind == TypeDesc::Kind::Integer ? 8 :
+                    ElementKind == TypeDesc::Kind::Float ? 10 :
+                    ElementKind == TypeDesc::Kind::GUID ? 7 :
+                    ElementKind == TypeDesc::Kind::PrefabId ? 23 : 0;
+                return ExpectedTypeCode != 0 && Mapping.GetBackendTypeCode().GetValue() == ExpectedTypeCode;
+            }
+            if (Pin.GetType().GetKind() == TypeDesc::Kind::Vector3)
+            {
+                return Mapping.GetBackendTypeCode().GetValue() == 12;
+            }
+            if (Pin.GetType().GetKind() == TypeDesc::Kind::Entity)
+            {
+                return Mapping.GetBackendTypeCode().GetValue() == 1 &&
+                    Mapping.GetLiteralEncoding() == GiaLiteralEncodingKind::None;
+            }
+            if (Pin.GetType().GetKind() == TypeDesc::Kind::GUID)
+            {
+                return (Pin.GetDirection() == PinDirection::Output || TargetProfile == GiaExportTargetProfile::ServerEntity) &&
+                    Mapping.GetBackendTypeCode().GetValue() == 2 &&
+                    Mapping.GetLiteralEncoding() == GiaLiteralEncodingKind::None;
+            }
+            if (Pin.GetType().GetKind() == TypeDesc::Kind::PrefabId)
+            {
+                return Mapping.GetBackendTypeCode().GetValue() == 21 &&
+                    Mapping.GetLiteralEncoding() == GiaLiteralEncodingKind::None;
+            }
+            if (Pin.GetType().GetKind() == TypeDesc::Kind::Enum)
+            {
+                return (Pin.GetType().GetEnumTypeIdentity() == EnumTypeIdentity("filter_return_type") &&
+                    TargetProfile == GiaExportTargetProfile::ClientBooleanFilter && Mapping.GetBackendTypeCode().GetValue() == 13) ||
+                    (Pin.GetType().GetEnumTypeIdentity() == EnumTypeIdentity("MathematicalOperator") &&
+                        TargetProfile == GiaExportTargetProfile::ServerEntity && Mapping.GetBackendTypeCode().GetValue() == 14);
+            }
+            return false;
         }
 
-        [[nodiscard]] inline bool IsSupportedLiteralEncoding(const PinSchema& Pin, const GiaBackendPinMapping& Mapping)
+        [[nodiscard]] inline bool IsSupportedLiteralEncoding(
+            const PinSchema& Pin,
+            const GiaBackendPinMapping& Mapping,
+            GiaExportTargetProfile TargetProfile)
         {
             if (Pin.GetType().GetKind() == TypeDesc::Kind::Boolean)
             {
-                return Mapping.GetLiteralEncoding() == GiaLiteralEncodingKind::Boolean;
+                const std::int32_t ExpectedTypeCode = TargetProfile == GiaExportTargetProfile::ServerEntity ? 4 : 5;
+                return Mapping.GetLiteralEncoding() == GiaLiteralEncodingKind::Boolean &&
+                    Mapping.GetBackendTypeCode().GetValue() == ExpectedTypeCode;
             }
-            return Pin.GetType().GetKind() == TypeDesc::Kind::Enum && Mapping.GetLiteralEncoding() == GiaLiteralEncodingKind::Enum;
+            if (Pin.GetType().GetKind() == TypeDesc::Kind::String)
+            {
+                return Mapping.GetLiteralEncoding() == GiaLiteralEncodingKind::String;
+            }
+            if (Pin.GetType().GetKind() == TypeDesc::Kind::Integer)
+            {
+                return Mapping.GetLiteralEncoding() == GiaLiteralEncodingKind::Integer;
+            }
+            if (Pin.GetType().GetKind() == TypeDesc::Kind::Enum)
+            {
+                const std::int32_t ExpectedTypeCode = Pin.GetType().GetEnumTypeIdentity() == EnumTypeIdentity("MathematicalOperator")
+                    ? 14 : 13;
+                return Mapping.GetLiteralEncoding() == GiaLiteralEncodingKind::Enum &&
+                    Mapping.GetBackendTypeCode().GetValue() == ExpectedTypeCode &&
+                    (TargetProfile == GiaExportTargetProfile::ServerEntity
+                        ? ExpectedTypeCode == 14
+                        : ExpectedTypeCode == 13);
+            }
+            return false;
         }
 
-        [[nodiscard]] inline bool IsSupportedLiteralEncoding(const LiteralValue& Literal, const GiaBackendPinMapping& Mapping)
+        [[nodiscard]] inline bool IsSupportedLiteralEncoding(
+            const LiteralValue& Literal,
+            const GiaBackendPinMapping& Mapping,
+            GiaExportTargetProfile TargetProfile)
         {
             if (Literal.Is<bool>())
             {
-                return Mapping.GetLiteralEncoding() == GiaLiteralEncodingKind::Boolean && Mapping.GetBackendTypeCode().GetValue() == 5;
+                const std::int32_t ExpectedTypeCode = TargetProfile == GiaExportTargetProfile::ServerEntity ? 4 : 5;
+                return Mapping.GetLiteralEncoding() == GiaLiteralEncodingKind::Boolean &&
+                    Mapping.GetBackendTypeCode().GetValue() == ExpectedTypeCode;
+            }
+            if (Literal.Is<std::string>())
+            {
+                return Mapping.GetLiteralEncoding() == GiaLiteralEncodingKind::String && Mapping.GetBackendTypeCode().GetValue() == 6;
+            }
+            if (Literal.Is<std::int64_t>())
+            {
+                return Mapping.GetLiteralEncoding() == GiaLiteralEncodingKind::Integer && Mapping.GetBackendTypeCode().GetValue() == 3;
             }
             if (Literal.Is<EnumLiteralValue>())
             {
-                return Mapping.GetLiteralEncoding() == GiaLiteralEncodingKind::Enum && Mapping.GetBackendTypeCode().GetValue() == 13;
+                const EnumLiteralValue& Value = *Literal.TryGet<EnumLiteralValue>();
+                const std::int32_t ExpectedTypeCode = Value.GetEnumTypeIdentity() == EnumTypeIdentity("MathematicalOperator")
+                    ? 14 : 13;
+                return Mapping.GetLiteralEncoding() == GiaLiteralEncodingKind::Enum &&
+                    Mapping.GetBackendTypeCode().GetValue() == ExpectedTypeCode &&
+                    (TargetProfile == GiaExportTargetProfile::ServerEntity
+                        ? ExpectedTypeCode == 14
+                        : ExpectedTypeCode == 13);
             }
             return false;
         }
@@ -282,7 +433,8 @@ namespace MiliastraPlusPlus
 
         [[nodiscard]] inline bool IsSupportedTarget(const GiaExportConfiguration& Configuration)
         {
-            return Configuration.GetTargetProfile() == GiaExportTargetProfile::ClientBooleanFilter && Configuration.GetMode() == GiaExportMode::Beyond;
+            return GiaExportConfigurationDetail::IsSupportedTargetProfile(Configuration.GetTargetProfile()) &&
+                Configuration.GetMode() == GiaExportMode::Beyond;
         }
 
         [[nodiscard]] inline GiaBackendGraphHeader MakeHeader(const GiaExportContext& Context)
@@ -295,11 +447,16 @@ namespace MiliastraPlusPlus
                 .TargetProfile = Configuration.GetTargetProfile(),
                 .Mode = Configuration.GetMode(),
                 .GraphIdentifier = Configuration.GetGraphIdentifier(),
+                .LevelIdentifier = Configuration.GetLevelIdentifier(),
                 .GraphName = Configuration.GetGraphName(),
+                .AssetFileName = Configuration.GetAssetFileName(),
                 .UniqueIdentifier = Configuration.GetUniqueIdentifier(),
-                .EvaluationInterval = Configuration.GetEvaluationInterval(),
-                .GraphType = 20001,
-                .GraphWhich = 10
+                .TimestampSeconds = Configuration.GetTimestampSeconds(),
+                .EvaluationInterval = Configuration.GetTargetProfile() == GiaExportTargetProfile::ClientBooleanFilter
+                    ? Configuration.GetEvaluationInterval()
+                    : 0.0,
+                .GraphType = Configuration.GetTargetProfile() == GiaExportTargetProfile::ClientBooleanFilter ? 20001 : 20000,
+                .GraphWhich = Configuration.GetTargetProfile() == GiaExportTargetProfile::ClientBooleanFilter ? 10 : 9
             };
         }
     }
@@ -424,7 +581,32 @@ namespace MiliastraPlusPlus
 
             if (!Graph.GetVariables().empty())
             {
-                Add(Diagnostics, ValidationStage::TargetPreflight, DiagnosticCode::UnsupportedGiaTargetGraphFeature, "Graph variables are unsupported for the ClientBooleanFilter target.");
+                if (Context.GetConfiguration().GetTargetProfile() == GiaExportTargetProfile::ClientBooleanFilter)
+                {
+                    Add(Diagnostics, ValidationStage::TargetPreflight, DiagnosticCode::UnsupportedGiaTargetGraphFeature, "Graph variables are unsupported for the ClientBooleanFilter target.");
+                }
+                else
+                {
+                    for (const GraphVariable& Variable : Graph.GetVariables())
+                    {
+                        const bool IsInteger = Variable.Type.GetKind() == TypeDesc::Kind::Integer;
+                        const TypeDesc* ElementType = Variable.Type.GetKind() == TypeDesc::Kind::List
+                            ? Variable.Type.GetElementType()
+                            : nullptr;
+                        const bool IsSupportedList = ElementType != nullptr &&
+                            (ElementType->GetKind() == TypeDesc::Kind::Integer || ElementType->GetKind() == TypeDesc::Kind::Float ||
+                                ElementType->GetKind() == TypeDesc::Kind::GUID || ElementType->GetKind() == TypeDesc::Kind::PrefabId);
+                        if ((!IsInteger && !IsSupportedList) ||
+                            (IsInteger && Variable.DefaultValue.has_value() && !Variable.DefaultValue->Is<std::int64_t>()) ||
+                            (IsInteger && Variable.DefaultValue.has_value() &&
+                                (*Variable.DefaultValue->TryGet<std::int64_t>() < std::numeric_limits<std::int32_t>::min() ||
+                                    *Variable.DefaultValue->TryGet<std::int64_t>() > std::numeric_limits<std::int32_t>::max())))
+                        {
+                            Add(Diagnostics, ValidationStage::TargetPreflight, DiagnosticCode::UnsupportedGiaTargetGraphFeature,
+                                "Server Beyond supports Int variables with 32-bit defaults and empty IntList, FloatList, GUIDList, or PrefabList variables.");
+                        }
+                    }
+                }
             }
 
             for (const ResolvedNode& Resolved : ResolvedNodes)
@@ -439,6 +621,7 @@ namespace MiliastraPlusPlus
                     const PinIndex SemanticPin(static_cast<std::uint32_t>(PinOffset));
                     const PinSchema& Pin = Resolved.Descriptor->GetPins()[PinOffset];
                     const GiaBackendPinMapping* PinMapping = FindMapping(*Resolved.Mapping, SemanticPin);
+                    const InputBindingRecord* PinBinding = FindBinding(Graph, Resolved.GraphNode->Identifier, SemanticPin);
                     if (PinMapping == nullptr)
                     {
                         continue;
@@ -448,7 +631,7 @@ namespace MiliastraPlusPlus
                     {
                         const bool DirectionMatches = (Pin.GetDirection() == PinDirection::Input && PinMapping->GetPinKind() == GiaPinKind::InputParameter) ||
                             (Pin.GetDirection() == PinDirection::Output && PinMapping->GetPinKind() == GiaPinKind::OutputParameter);
-                        if (!DirectionMatches || !IsSupportedType(Pin.GetType()))
+                        if (!DirectionMatches || !IsSupportedType(Pin.GetType(), Context.GetConfiguration().GetTargetProfile()))
                         {
                             Add(
                                 Diagnostics,
@@ -461,7 +644,7 @@ namespace MiliastraPlusPlus
                                 Resolved.Mapping->GetSourceProvenance()
                             );
                         }
-                        else if (!IsSupportedDataTypeTuple(Pin, *PinMapping))
+                        else if (!IsSupportedDataTypeTuple(Pin, *PinMapping, Context.GetConfiguration().GetTargetProfile()))
                         {
                             Add(
                                 Diagnostics,
@@ -476,7 +659,9 @@ namespace MiliastraPlusPlus
                         }
                         else if (Pin.GetDirection() == PinDirection::Input &&
                             PinMapping->GetEmissionPolicy() == GiaPinEmissionPolicy::Emit &&
-                            !IsSupportedLiteralEncoding(Pin, *PinMapping))
+                            ((PinBinding != nullptr && std::holds_alternative<LiteralValue>(PinBinding->Binding)) ||
+                                (PinBinding == nullptr && Pin.GetDefaultValue().has_value())) &&
+                            !IsSupportedLiteralEncoding(Pin, *PinMapping, Context.GetConfiguration().GetTargetProfile()))
                         {
                             Add(
                                 Diagnostics,
@@ -552,7 +737,10 @@ namespace MiliastraPlusPlus
                                     Resolved.Mapping->GetSourceProvenance()
                                 );
                             }
-                            else if (!IsLiteralCompatible(*Pin.GetDefaultValue(), Pin.GetType()) || !IsSupportedLiteralEncoding(*Pin.GetDefaultValue(), *PinMapping))
+                            else if (!IsLiteralCompatible(
+                                         *Pin.GetDefaultValue(), Pin.GetType(), Context.GetConfiguration().GetTargetProfile()) ||
+                                !IsSupportedLiteralEncoding(
+                                    *Pin.GetDefaultValue(), *PinMapping, Context.GetConfiguration().GetTargetProfile()))
                             {
                                 Add(
                                     Diagnostics,
@@ -598,7 +786,7 @@ namespace MiliastraPlusPlus
                                 Resolved.Mapping->GetSourceProvenance()
                             );
                         }
-                        else if (!IsLiteralCompatible(*Literal, Pin.GetType()))
+                        else if (!IsLiteralCompatible(*Literal, Pin.GetType(), Context.GetConfiguration().GetTargetProfile()))
                         {
                             Add(
                                 Diagnostics,
@@ -611,7 +799,8 @@ namespace MiliastraPlusPlus
                                 Resolved.Mapping->GetSourceProvenance()
                             );
                         }
-                        else if (!IsSupportedLiteralEncoding(*Literal, *PinMapping))
+                        else if (!IsSupportedLiteralEncoding(
+                            *Literal, *PinMapping, Context.GetConfiguration().GetTargetProfile()))
                         {
                             Add(
                                 Diagnostics,
@@ -660,7 +849,7 @@ namespace MiliastraPlusPlus
                             : FindMapping(*SourceResolved->Mapping, Output->SourceOutputPin);
                         const bool ValidConnection = SourceNode != nullptr && SourcePin != nullptr && SourceMapping != nullptr && IsDataOutput(*SourcePin) &&
                             SourceMapping->GetPinKind() == GiaPinKind::OutputParameter &&
-                            IsSupportedType(SourcePin->GetType()) &&
+                            IsSupportedType(SourcePin->GetType(), Context.GetConfiguration().GetTargetProfile()) &&
                             PinMapping->GetPinKind() == GiaPinKind::InputParameter &&
                             PinMapping->GetEmissionPolicy() == GiaPinEmissionPolicy::Emit &&
                             PinMapping->IsConnectable() &&
@@ -836,7 +1025,24 @@ namespace MiliastraPlusPlus
                 }
             );
 
-            GiaBackendGraph Result(MakeHeader(Context), std::move(Nodes), std::move(DataConnections), std::move(ControlConnections));
+            std::vector<GiaBackendGraphVariable> Variables;
+            Variables.reserve(Graph.GetVariables().size());
+            for (const GraphVariable& Variable : Graph.GetVariables())
+            {
+                std::optional<std::int32_t> Value;
+                if (Variable.DefaultValue.has_value())
+                {
+                    Value = static_cast<std::int32_t>(*Variable.DefaultValue->TryGet<std::int64_t>());
+                }
+                Variables.push_back(GiaBackendGraphVariable{Variable.Name, Variable.Type, Value, false});
+            }
+
+            GiaBackendGraph Result(
+                MakeHeader(Context),
+                std::move(Nodes),
+                std::move(DataConnections),
+                std::move(ControlConnections),
+                std::move(Variables));
             if (!Result.IsValid())
             {
                 std::vector<PendingDiagnostic> ModelDiagnostics;

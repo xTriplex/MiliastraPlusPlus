@@ -1053,10 +1053,24 @@ namespace MiliastraPlusPlus
                         ? nullptr : Descriptors.Find(TrueDestination->Descriptor);
                     if (TrueDestination == nullptr || FalseDestination == nullptr ||
                         TrueDestination->Identifier != FalseDestination->Identifier ||
-                        TrueDestination->ExecutionRegion != ParentRegion->Identifier ||
-                        GetControlSchema<JoinControlSchema>(JoinDescriptor) == nullptr)
+                        TrueDestination->ExecutionRegion != ParentRegion->Identifier)
                     {
-                        Add(Diagnostics, DiagnosticCode::MissingExplicitJoin, "Two live BranchArms must reconverge at one explicit parent-region Join.");
+                        Add(Diagnostics, DiagnosticCode::MissingExplicitJoin, "Two live BranchArms must reconverge at one parent-region continuation node.");
+                        continue;
+                    }
+                    const JoinControlSchema* Join = GetControlSchema<JoinControlSchema>(JoinDescriptor);
+                    const SequenceControlSchema* Sequence = GetControlSchema<SequenceControlSchema>(JoinDescriptor);
+                    const bool IsExplicitJoin = Join != nullptr;
+                    const bool IsMultiInputSequence = Sequence != nullptr &&
+                        Sequence->AllowsMultipleIncoming &&
+                        Sequence->ExecutionInput.IsValid() &&
+                        Sequence->ExecutionInput.GetValue() < JoinDescriptor->GetPins().size() &&
+                        JoinDescriptor->GetPins()[Sequence->ExecutionInput.GetValue()].GetCardinality() == PinCardinality::Multiple &&
+                        TrueExits.front()->DestinationInputPin == Sequence->ExecutionInput &&
+                        FalseExits.front()->DestinationInputPin == Sequence->ExecutionInput;
+                    if (!IsExplicitJoin && !IsMultiInputSequence)
+                    {
+                        Add(Diagnostics, DiagnosticCode::MissingExplicitJoin, "Two live BranchArms must reconverge at an explicit Join or a multi-input Sequence continuation.");
                     }
                 }
             }

@@ -213,6 +213,49 @@ namespace MiliastraPlusPlus
             return GiaResolvedNodeIndex(Value);
         }
 
+        [[nodiscard]] inline std::optional<GiaResolvedNodeIndex> ResolveNodeIndex(
+            const GiaBackendNode& BackendNode,
+            bool ReserveClientBooleanFilterResultIndex,
+            const std::vector<WorkingNode>& ResolvedNodes)
+        {
+            constexpr std::string_view ClientBooleanFilterResultIdentity = "200000";
+            if (ReserveClientBooleanFilterResultIndex &&
+                BackendNode.Trace.ExternalIdentity.GetKey() == ClientBooleanFilterResultIdentity)
+            {
+                return GiaResolvedNodeIndex(1);
+            }
+
+            std::optional<GiaResolvedNodeIndex> Candidate = ResolveNodeIndex(BackendNode.Trace.GraphNode);
+            if (!Candidate.has_value())
+            {
+                return std::nullopt;
+            }
+
+            const auto IsUsed = [&ResolvedNodes](GiaResolvedNodeIndex Index)
+            {
+                return std::find_if(ResolvedNodes.begin(), ResolvedNodes.end(),
+                    [Index](const WorkingNode& Existing)
+                    {
+                        return Existing.Node.NodeIndex == Index;
+                    }) != ResolvedNodes.end();
+            };
+
+            if ((ReserveClientBooleanFilterResultIndex && Candidate->GetValue() == 1) || IsUsed(*Candidate))
+            {
+                std::int32_t Value = 2;
+                while (Value > 0 && IsUsed(GiaResolvedNodeIndex(Value)))
+                {
+                    if (Value == std::numeric_limits<std::int32_t>::max())
+                    {
+                        return std::nullopt;
+                    }
+                    ++Value;
+                }
+                Candidate = GiaResolvedNodeIndex(Value);
+            }
+            return Candidate;
+        }
+
         [[nodiscard]] inline bool IsSupportedPinKind(GiaPinKind Kind)
         {
             return GiaResolvedBackendGraphDetail::IsSupportedPinKind(Kind);
@@ -494,16 +537,23 @@ namespace MiliastraPlusPlus
                 .TargetProfile = Graph.GetHeader().TargetProfile,
                 .Mode = Graph.GetHeader().Mode,
                 .GraphIdentifier = Graph.GetHeader().GraphIdentifier,
+                .LevelIdentifier = Graph.GetHeader().LevelIdentifier,
                 .GraphName = Graph.GetHeader().GraphName,
+                .AssetFileName = Graph.GetHeader().AssetFileName,
                 .UniqueIdentifier = Graph.GetHeader().UniqueIdentifier,
+                .TimestampSeconds = Graph.GetHeader().TimestampSeconds,
                 .EvaluationInterval = 0.0F,
                 .GraphType = Graph.GetHeader().GraphType,
                 .GraphWhich = Graph.GetHeader().GraphWhich,
-                .RootClass = GiaResolvedGraphUnitClass::Node,
-                .RootType = GiaResolvedGraphUnitType::ClientGraph,
+                .RootClass = Graph.GetHeader().TargetProfile == GiaExportTargetProfile::ClientBooleanFilter
+                    ? GiaResolvedGraphUnitClass::Node
+                    : GiaResolvedGraphUnitClass::Basic,
+                .RootType = Graph.GetHeader().TargetProfile == GiaExportTargetProfile::ClientBooleanFilter
+                    ? GiaResolvedGraphUnitType::ClientGraph
+                    : GiaResolvedGraphUnitType::ServerGraph,
                 .InnerClass = GiaResolvedNodeGraphClass::UserDefined,
                 .InnerKind = GiaResolvedNodeGraphKind::NodeGraph,
-                .EntrySlotIndex = 1,
+                .EntrySlotIndex = Graph.GetHeader().TargetProfile == GiaExportTargetProfile::ClientBooleanFilter ? 1 : 0,
                 .RootModeFlag = std::nullopt
             };
 
@@ -532,9 +582,20 @@ namespace MiliastraPlusPlus
 
             std::vector<WorkingNode> Nodes;
             Nodes.reserve(OrderedNodes.size());
+            const bool ReserveClientBooleanFilterResultIndex =
+                Graph.GetHeader().TargetProfile == GiaExportTargetProfile::ClientBooleanFilter &&
+                Graph.GetHeader().Mode == GiaExportMode::Beyond &&
+                std::any_of(OrderedNodes.begin(), OrderedNodes.end(),
+                    [](const GiaBackendNode* Node)
+                    {
+                        return Node->Trace.ExternalIdentity.GetKey() == "200000";
+                    });
             for (const GiaBackendNode* BackendNode : OrderedNodes)
             {
-                const std::optional<GiaResolvedNodeIndex> NodeIndex = ResolveNodeIndex(BackendNode->Trace.GraphNode);
+                const std::optional<GiaResolvedNodeIndex> NodeIndex = ResolveNodeIndex(
+                    *BackendNode,
+                    ReserveClientBooleanFilterResultIndex,
+                    Nodes);
                 if (!NodeIndex.has_value())
                 {
                     Add(
@@ -605,6 +666,8 @@ namespace MiliastraPlusPlus
                         .LiteralEncoding = Mapping.GetLiteralEncoding(),
                         .EmissionPolicy = Mapping.GetEmissionPolicy(),
                         .IsConnectable = Mapping.IsConnectable(),
+                        .AllowsMultipleIncomingControlConnections = Mapping.AllowsMultipleIncomingControlConnections(),
+                        .ConcreteValueIndex = Mapping.GetConcreteValueIndex(),
                         .InputValue = std::nullopt
                     };
 
@@ -776,6 +839,21 @@ namespace MiliastraPlusPlus
                 const GiaResolvedPin* DestinationPin = Destination == nullptr
                     ? nullptr
                     : FindResolvedPin(Destination->Node, Connection.DestinationPin);
+
+                const bool IsImplicitFiniteLoopRepeat =
+                    Source != nullptr && Destination != nullptr &&
+                    Destination->Node.ExternalIdentity.GetKey() == "5" &&
+                    Connection.DestinationPin == PinIndex(7U) &&
+                    SourcePin != nullptr && DestinationPin != nullptr &&
+                    SourcePin->Kind == GiaPinKind::OutputFlow &&
+                    DestinationPin->Kind == GiaPinKind::InputFlow &&
+                    DestinationPin->EmissionPolicy == GiaPinEmissionPolicy::Omit;
+                if (IsImplicitFiniteLoopRepeat)
+                {
+                    // Finite Loop repeats when its body flow ends; its repeat role has no GIA wire endpoint.
+                    continue;
+                }
+
                 const bool Valid =
                     Source != nullptr && Destination != nullptr &&
                     SourcePin != nullptr && DestinationPin != nullptr &&
@@ -839,6 +917,13 @@ namespace MiliastraPlusPlus
                         continue;
                     }
 
+                    // The Server Finite Loop break endpoint is multi-cardinality in the semantic
+                    // descriptor, so multiple branch arms may transfer to it.
+                    if (Pin.AllowsMultipleIncomingControlConnections)
+                    {
+                        continue;
+                    }
+
                     const GiaResolvedPinEndpoint Endpoint = GiaResolvedBackendGraphDetail::MakeEndpoint(Working.Node, Pin);
                     const std::size_t Count = static_cast<std::size_t>(std::count_if(ControlConnections.begin(), ControlConnections.end(),
                         [&Endpoint](const GiaResolvedControlConnection& Candidate)
@@ -885,7 +970,19 @@ namespace MiliastraPlusPlus
                 }
             );
 
-            GiaResolvedBackendGraph Result(std::move(Header), std::move(ResolvedNodes), std::move(DataConnections), std::move(ControlConnections));
+            std::vector<GiaResolvedGraphVariable> Variables;
+            Variables.reserve(Graph.GetVariables().size());
+            for (const GiaBackendGraphVariable& Variable : Graph.GetVariables())
+            {
+                Variables.push_back(GiaResolvedGraphVariable{Variable.Name, Variable.Type, Variable.IntegerValue, Variable.Exposed});
+            }
+
+            GiaResolvedBackendGraph Result(
+                std::move(Header),
+                std::move(ResolvedNodes),
+                std::move(DataConnections),
+                std::move(ControlConnections),
+                std::move(Variables));
             if (!Result.IsValid())
             {
                 Add(Diagnostics, ValidationStage::ModelValidation, DiagnosticCode::InvalidGiaResolvedBackendModel, "The complete resolved GIA backend model violates its invariants.");

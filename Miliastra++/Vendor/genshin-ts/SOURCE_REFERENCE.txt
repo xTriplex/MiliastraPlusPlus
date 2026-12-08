@@ -397,3 +397,188 @@ adds only the fixed in-memory GIA envelope. The M5 test independently parses
 that envelope and decodes the extracted Root payload. No new upstream resource
 copy, schema pin, generated source, filesystem writer, CLI, or GIL integration
 is introduced.
+
+Phase 8 Milestone 1: Production Client bool_filter / Beyond Package
+--------------------------------------------------------------------
+
+Direct source-evidence consumers:
+Miliastra++/Source/Public/MiliastraPlusPlusGiaClientBooleanFilterBeyondPackage.h
+Miliastra++/Source/Private/MiliastraPlusPlusGiaClientBooleanFilterBeyondPackage.cpp
+Tests/Phase8Milestone2Tests.cpp
+
+The package is bound to the pinned genshin-ts revision:
+26bdf2a9a3fadba934423940489236f0b53eb3ea
+
+Pinned evidence reused from Phase 6:
+resources/client_node_metadata.json
+Pinned Git blob: 93237c724f6453650ae9394077620c6e0fddb3d3
+
+resources/client_node_modes.json
+Pinned Git blob: b7e14a0dd7102ccd682235cf958a2d3d36378033
+
+scripts/client-nodegraph/smoke-minimal-client-gia.ts
+Pinned Git blob: 07e62f88cd7dca60995e29588c20df912e6cc65f
+
+src/thirdparty/Genshin-Impact-Miliastra-Wonderland-Code-Node-Editor-Pack/node_data/client_graph_encoding.ts
+Pinned Git blob: 7c9f66706d89cd1c50a59bdca9346f9dc5611429
+
+src/compiler/ir_to_gia_transform/client_nodes.ts
+Pinned Git blob: c64b504d02747d1f6ace4338b8babda1943eddd3
+
+src/thirdparty/Genshin-Impact-Miliastra-Wonderland-Code-Node-Editor-Pack/protobuf/gia.proto
+Pinned Git blob: 233bbb264fa89abb1dc708d4d0ad1142dc213b86
+
+The production package materializes the bool_filter result descriptor and its
+two input mappings. It also materializes the cursor-active query descriptor
+and boolean output mapping. The pinned metadata record identifies it as
+generic node 200284 / concrete node 1088 with boolean output pin 0; the pinned
+Beyond mode lists generic node 200284 as available. The package binds Client /
+Beyond, the pinned source revision, the current descriptor semantic schema
+and backend mapping schema 1 as one factory path. The independent test oracle
+reconstructs the one-node literal fixture from expected values and verifies
+byte-for-byte exporter output. A separate connected predicate test exercises
+the public graph builder and confirms that the query output terminates at the
+bool_filter result input in the decoded GIA graph.
+
+Phase 9.3 adds the pinned bool_filter logical_not_operation, generic node
+200003 / concrete node 3. The client metadata records boolean input pin 0 but
+has no output descriptors. The authored API marks result pin 0, and the pinned
+Client transform lowers that endpoint as OutParam 0. The local package uses
+that API and transform evidence for the connected cursor-inactive filter; the
+independent process test decodes and checks both connections.
+
+The Server Entity implementation references the pinned
+scripts/client-nodegraph/smoke-client-exec-bindings.ts and
+resources/server_node_static_metadata.json. The smoke script encodes and
+decodes a Server graph containing When Entity Is Created, but its assertions
+cover loop control flow. Server event and Print String pin identities and
+indices come from the static metadata; a local decoded fixture test must
+establish the emitted Server wrapper and event-to-print endpoint. Sandbox
+import and test-play remain separate acceptance evidence.
+
+The Phase 10.1 package maps When Entity Is Created to generic/concrete ID 71/71
+and Print String to 1/1. The pinned
+src/thirdparty/Genshin-Impact-Miliastra-Wonderland-Code-Node-Editor-Pack/node_data/node_id.ts
+declares these IDs; the pinned src/compiler/ir_to_gia_transform/index.ts uses
+the selected node ID as the concrete ID and derives the generic ID from node
+metadata. The event and print pin indices and server type codes are sourced
+from resources/server_node_static_metadata.json.
+The fixture independently decodes the generated GIA and checks its wrapper,
+both identities, both event data outputs, print flow pins, event-to-print flow
+connection, and the observable string literal.
+
+Pinned scalar Server graph-variable evidence (revision
+26bdf2a9a3fadba934423940489236f0b53eb3ea):
+src/compiler/ir_to_gia_transform/index.ts applies IR variables with
+graph.add_graph_var(name, type, false, value); scalar Int variables therefore
+use VarType.Integer (3), are not exposed, and carry their declared value.
+The graph encoder places these records in NodeGraph.graphValues (field 6).
+For an Int default of 7, gia_gen/basic.ts encodes VarBase class IntBase (2),
+itemType ServerType { type: Integer (3), kind: Normal (0) }, and bInt.val=7;
+alreadySetVal is absent/false. GraphVariable.type is Integer (3), exposed is
+false, structId is 0, and keyType and valueType are both 6 for scalar
+records (the encoder explicitly assigns 6 for non-dictionary types). A present
+Int default uses IntBase with alreadySetVal=true; a missing default uses the
+empty IntBase representation and alreadySetVal=false.
+
+The pinned node_data/node_id.ts maps Set_Node_Graph_Variable__Int to
+generic/concrete 323/323 and Get_Node_Graph_Variable__Int to 337/339. The
+pinned resources/server_node_static_metadata.json records Set input flow 0,
+output flow 0, name input 0 (String: valueClass 5, clientVarType and
+connectionType 6), value input 1 (generic valueClass 10000 with Int variant
+valueClass 2, clientVarType and connectionType 3), and trigger-event input 2
+(Boolean: valueClass 6, clientVarType and connectionType 4, default 1). Get
+uses name input 0 with the same String tuple and value output 0 with the Int
+tuple. The pinned transform's applyGetNodeGraphVariableNamePin writes the
+variable name as the get-node's first string argument. These facts establish
+the metadata-level node roles and pin tuples; a source-to-GIA graph-variable
+implementation still needs independent decoded GIA assertions for access-node
+wire coordinates, record contents, and connections, plus runtime acceptance.
+
+Persistent integer increment uses the pinned Addition__Int generic/concrete
+node 200/200. Its `resources/server_node_static_metadata.json` inputs 0 and 1
+are generic integer values with integer connection type 3; operation input 2
+is enum item type 14 and defaults to value 300; output 0 is an integer. The
+pinned `node_data/enum_id.ts` names value 300
+`MathematicalOperators_Addition`, and `src/definitions/enum.ts` identifies it
+as the addition operator. The compiler reads the named graph variable, feeds
+the old value and literal 1 to this node, and writes its output through Set
+Int. The pure math node's default selector keeps its semantic descriptor and
+wire type mapping separate.
+
+Phase 11 bounded Server wave-operation backend slice
+-----------------------------------------------------
+
+Miliastra++ consumer:
+Miliastra++/Source/Private/MiliastraPlusPlusGiaServerEntityBeyondPackage.cpp
+
+Pinned revision:
+26bdf2a9a3fadba934423940489236f0b53eb3ea
+
+Evidence resources:
+resources/server_node_static_metadata.json
+Pinned Git blob: 53b89a7511277fd28e0e858361e1014bec5f61d9
+src/thirdparty/Genshin-Impact-Miliastra-Wonderland-Code-Node-Editor-Pack/node_data/node_id.ts
+Pinned Git blob: 34504ba8681c1c7fe400edb3fe587dcc998e5a60
+src/definitions/nodes.ts
+Pinned Git blob: de23587c03dee334db3ee85a8c2152639fa5244d
+src/compiler/ir_to_gia_transform/index.ts
+Pinned Git blob: f0182ca6128648e91e428044982a74ad427cc7ef
+
+The bounded package slice records Start Timer (79), When Timer Is Triggered
+(83), prefab-list get (generic 128 / concrete 559), prefab-list length
+(generic 142 / concrete 563), Get Random Integer (257), Get Preset Point List
+by Unit Tag (271), Query Preset Point Position Rotation (270), and Create
+Prefab (252). The static metadata supplies the typed pin tuples and names;
+the node ID map supplies the concrete and generic identities; `nodes.ts`
+supplies the exposed operation signatures and timer validation rule.
+
+The pinned `gia.proto` `VarType` enum assigns `Prefab` wire type 21 and
+`PrefabList` wire type 23. The prefab-list node descriptors use those values
+for their typed input/output pins; 22 is `ConfigurationList` and is not a
+valid prefab-list pin type.
+
+Start Timer consumes a strictly ascending nonnegative FloatList and a loop
+flag. Its metadata also contains `context_GUID` input 4, while the public
+`startTimer` operation exposes only target entity, name, loop, and sequence;
+the backend package omits that hidden context input. The timer event emits
+execution, source entity/GUID, timer name, sequence index, loop count, and
+context GUID. Prefab selection uses typed PrefabID lists and integer indexes.
+Preset-point lookup uses integer unit-tag/point indexes and returns Vec3
+position and rotation. Get Entity Location and Rotation (99) is separate and
+is documented upstream as inapplicable to Player and Stage entities.
+
+Create Prefab's public signature omits the FollowTarget metadata pin. The
+pinned compiler explicitly inserts a null placeholder at that input and
+remaps later input connections; the Miliastra++ mapping preserves the hole
+between owner and overwrite-level inputs. The created entity output has no
+GUID according to the upstream operation documentation.
+
+The pinned `mappings.ts` assigns `monitor_signal` the special node identity
+300001. `node_pin_records.ts` defines its input as `Str` and outputs as
+`Ety,Gid,Ety`; `events.ts` names the payload outputs event source entity,
+event source GUID, and signal source entity. `core.ts` builds the event with
+the registered signal name as an input argument. The pinned
+`scripts/generate-node-gia-tests.ts` emits an `onSignal("monitor_signal", ..)`
+event graph, providing a source-level smoke path. This supports a source
+handler that leaves the payload unused when a signal name is explicitly
+provided. The user must still register that signal in the stage Signal
+Manager.
+
+These records establish the bounded static, event, and transform contracts.
+The pinned smoke suite has no end-to-end timer, spawn-point, or prefab-creation
+fixture. No editor-authored wave asset was present in the checkout or reviewed
+Desktop materials. Sandbox acceptance remains separate from metadata and
+decoded-artifact checks.
+
+The pinned node ID table assigns Get Node Graph Variable List GUID concrete ID
+343 under generic node 337, Get Corresponding Value From List GUID concrete ID
+131 under generic node 128, and Get List Length GUID concrete ID 145 under
+generic node 142. The generic pin metadata identifies the list input as type 7
+(`GUIDList`), the list index and length as integer type 3, and the indexed value
+as GUID type 2. `nodes.ts` accepts a GUID list and integer index for indexed
+access and a GUID list for length. `gia.proto` assigns wire type 7 to
+`GUIDList`. Miliastra++ carries this typed list through graph-variable encoding,
+the typed variable-read node, indexed access, and length calculation. This
+backend slice is verified with independently decoded connections; `mppc` does
+not yet expose these operations to source handlers.
